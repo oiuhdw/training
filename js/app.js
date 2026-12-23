@@ -73,6 +73,16 @@ function stats(r) {
     + (v.hrv == null ? '' : x('HRV', `${Math.round(v.hrv)} ms${delta(v.hrv, b.hrv, (d) => String(Math.round(d)))}`))
     + (v.form == null ? '' : x('Form', `${v.form >= 0 ? '+' : '−'}${L.fmt1(Math.abs(v.form))} <i>${v.form > 5 ? 'frisch' : v.form < -15 ? 'stark belastet' : 'ausgeglichen'}</i>`));
 }
+// Sagt, ob nur heute etwas fehlt oder ob von der Uhr grundsätzlich nichts ankommt.
+function missing(t) {
+  if (!key || !S.lastSync) return '';
+  const w = S.wellness[t] || {}, gone = [['sleepSecs', 'Schlaf'], ['restingHR', 'Ruhepuls']].filter(([k]) => !(w[k] > 0));
+  if (!gone.length) return '';
+  const never = gone.filter(([k]) => !Array.from({ length: 14 }, (_, i) => S.wellness[L.addDays(t, -i)]?.[k]).some((x) => x > 0));
+  const names = (xs) => xs.map(([, n]) => n).join(' und ');
+  return `<p class="fine" style="margin-top:10px">${never.length ? `${names(never)}: In den letzten 14 Tagen kam nichts an. Prüfe bei intervals.icu, ob bei Coros die Wellness-Daten eingeschaltet sind.`
+    : `${names(gone)} von heute ${gone.length > 1 ? 'sind' : 'ist'} noch nicht da. Öffne die Coros-App und tippe später auf „Aktualisieren“, oder trag es im Check-in ein.`}</p>`;
+}
 function loadChart(series, h = 120) {
   const W = 320, max = Math.max(10, ...series.flatMap((p) => [p.ctl, p.atl])) * 1.1, n = series.length - 1;
   const X = (i) => 5 + i / n * (W - 10), Y = (v) => h - 4 - v / max * (h - 10);
@@ -109,7 +119,7 @@ function home() {
   <section class="tile ready">${tileHead('Bereitschaft', r.score == null ? 'Check-in fehlt' : noAnswer ? 'Vorläufig' : 'Heute')}${ring(r.score)}
     <p class="fine" style="text-align:center;margin-bottom:12px">50 ist ein normaler Tag für dich.</p>${stats(r)}
     <button class="btn full ${c ? '' : 'main'}" style="margin-top:14px" data-act="checkin">${c ? 'Check-in ändern' : 'Check-in machen'}</button>
-    ${r.parts.length ? '<button class="btn full" style="margin-top:8px" data-act="why">Wie kommt die Zahl zustande?</button>' : ''}</section>
+    ${missing(t)}${r.score != null ? '<button class="btn full" style="margin-top:8px" data-act="why">Wie kommt die Zahl zustande?</button>' : ''}</section>
   ${suggestion(rec, choice)}
   <button class="tile" data-act="volume">${tileHead('Wochenumfang', avg && vol.total ? `Schnitt ${L.fmtMin(avg)}` : '')}
     <p class="big" style="margin-top:8px">${L.fmt1(vol.total / 60)} <small>Std. diese Woche</small></p>
@@ -345,6 +355,7 @@ function render() {
 }
 
 (async () => {
+  if (navigator.standalone) document.documentElement.classList.add('standalone');
   demo = new URLSearchParams(location.search).has('demo');
   if (demo) { store.useMemory(); Object.assign(S, (await import('./demo.js')).demo()); started = true; }
   else try {
