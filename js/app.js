@@ -1,6 +1,8 @@
 import * as L from './logic.js';
 import * as store from './store.js';
 import * as K from './strength.js';
+import { setupExtras } from './extras.js';
+import { foodOf, weekReview, reviewWeek } from './review.js';
 import { setupScan } from './scan.js';
 import { setupBody } from './bodyview.js';
 import { fetchActivities, fetchWellness, fetchStreams, runTest } from './api.js';
@@ -13,7 +15,7 @@ const dateText = (d, o = { weekday: 'long', day: 'numeric', month: 'long' }) => 
 const LEVEL = { voll: 'Training', locker: 'Locker', pause: 'Pause' };
 
 // Diese Felder landen in Speicher und Datensicherung. Der Schlüssel liegt getrennt und nie im Backup.
-const DEFAULTS = { activities: [], wellness: {}, checkins: {}, rpe: {}, tags: {}, details: {}, plans: {}, choice: {}, race: {}, sore: {}, lifts: {}, own: {}, scans: [], profile: {}, free: [60, 60, 60, 60, 60, 90, 90], count: 6, dim: 100, lastSync: 0 };
+const DEFAULTS = { activities: [], wellness: {}, checkins: {}, rpe: {}, tags: {}, details: {}, plans: {}, choice: {}, race: {}, sore: {}, lifts: {}, own: {}, scans: [], profile: {}, food: {}, tiles: {}, map: false, free: [60, 60, 60, 60, 60, 90, 90], count: 6, dim: 100, lastSync: 0 };
 const S = structuredClone(DEFAULTS);
 let key = null, demo = false, tab = 'home', planMon = null, busy = false, syncError = null, hidden = 0, photoUrl = null;
 
@@ -84,7 +86,7 @@ function missing(t) {
   const never = gone.filter(([k]) => !Array.from({ length: 14 }, (_, i) => S.wellness[L.addDays(t, -i)]?.[k]).some((x) => x > 0));
   const names = (xs) => xs.map(([, n]) => n).join(' und ');
   return `<p class="fine" style="margin-top:10px">${never.length ? `${names(never)}: In den letzten 14 Tagen kam nichts an. Prüfe bei intervals.icu, ob bei Coros die Wellness-Daten eingeschaltet sind.`
-    : `${names(gone)} von heute ${gone.length > 1 ? 'sind' : 'ist'} noch nicht da. Öffne die Coros-App und tippe später auf „Aktualisieren“, oder trag es im Check-in ein.`}</p>`;
+    : `${names(gone)} von heute ${gone.length > 1 ? 'sind' : 'ist'} noch nicht da. Öffne die Coros-App und tippe später auf den Pfeil ↻ oben, oder trag es im Check-in ein.`}</p>`;
 }
 function loadChart(series, h = 120) {
   const W = 320, max = Math.max(10, ...series.flatMap((p) => [p.ctl, p.atl])) * 1.1, n = series.length - 1;
@@ -104,6 +106,7 @@ function routeSvg(pts) {
   const q = xs.map((x, i) => [(320 - w * s) / 2 + (x - x0) * s, (150 - h * s) / 2 + (ys[i] - y0) * s]);
   return `<svg class="route" viewBox="0 0 320 150" role="img" aria-label="Verlauf der Strecke"><path d="M${q.map((p) => p.map((n) => n.toFixed(1)).join(' ')).join('L')}" fill="none" stroke="#f3f6ff" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/><circle cx="${q[0][0]}" cy="${q[0][1]}" r="4.5" fill="#7c93ff" stroke="#16233e" stroke-width="2"/></svg>`;
 }
+const routeView = (pts) => (S.map ? extras.mapHtml(pts) : routeSvg(pts));
 const actLine = (a) => { const s = L.sportOf(a, S.tags); return [L.distText(a, s), L.fmtMin(L.minutes(a)), L.paceText(a, s), a.average_heartrate && `${Math.round(a.average_heartrate)} bpm`].filter(Boolean).join(' · '); };
 
 // ---------- Heute ----------
@@ -115,26 +118,33 @@ function home() {
   const max = Math.max(60, ...vol.days.map((d) => d.min)), series = L.loadSeries(t, 14, S.wellness, S.activities, S.rpe), last = S.activities[0];
   const cd = L.countdown(t, S.race), hint = L.raceHint(t, S.race, S.free), noAnswer = r.provisional && r.score != null;
 
-  return `<header class="row"><p class="sub">${dateText(t)}</p><button class="btn" data-act="sync" ${busy || !key ? 'disabled' : ''} aria-label="Daten aktualisieren">${busy ? 'Lädt …' : 'Aktualisieren'}</button></header>
-  <h1>${mood}<br>${r.score == null ? 'Wie geht es dir?' : `Bereitschaft ${r.score}.`}</h1>
-  ${syncError ? `<p class="sub warn">${esc(syncError)}</p>` : ''}
-  <div class="grid home">
-  <section class="tile ready">${tileHead('Bereitschaft', r.score == null ? 'Check-in fehlt' : noAnswer ? 'Vorläufig' : 'Heute')}${ring(r.score)}
+  const f = foodOf(t, S), sc = S.scans.at(-1), wk = weekReview(reviewWeek(t), S);
+  const tiles = {
+    ready: `<section class="tile ready">${tileHead('Bereitschaft', r.score == null ? 'Check-in fehlt' : noAnswer ? 'Vorläufig' : 'Heute')}${ring(r.score)}
     <p class="fine" style="text-align:center;margin-bottom:12px">50 ist ein normaler Tag für dich.</p>${stats(r)}
     <button class="btn full ${c ? '' : 'main'}" style="margin-top:14px" data-act="checkin">${c ? 'Check-in ändern' : 'Check-in machen'}</button>
-    ${missing(t)}${r.score != null ? '<button class="btn full" style="margin-top:8px" data-act="why">Wie kommt die Zahl zustande?</button>' : ''}</section>
-  ${suggestion(rec, choice)}
-  <button class="tile" data-act="volume">${tileHead('Wochenumfang', avg && vol.total ? `Schnitt ${L.fmtMin(avg)}` : '')}
+    ${missing(t)}${r.score != null ? '<button class="btn full" style="margin-top:8px" data-act="why">Wie kommt die Zahl zustande?</button>' : ''}</section>`,
+    today: suggestion(rec, choice),
+    volume: `<button class="tile" data-act="volume">${tileHead('Wochenumfang', avg && vol.total ? `Schnitt ${L.fmtMin(avg)}` : '')}
     <p class="big" style="margin-top:8px">${L.fmt1(vol.total / 60)} <small>Std. diese Woche</small></p>
-    <div class="bars" aria-hidden="true">${vol.days.map((d, i) => `<span style="height:100%;display:flex;flex-direction:column;justify-content:flex-end;align-items:center" class="fine ${d.date === t ? 'on' : ''}"><i class="${d.min ? '' : 'zero'}" style="height:${d.min / max * 78}px"></i>${WD[i]}</span>`).join('')}</div></button>
-  <button class="tile" data-act="load">${tileHead('Trainingslast', '14 Tage')}${loadChart(series)}${loadLegend(series.at(-1))}</button>
-  ${last ? `<button class="tile" data-act="activity" data-id="${esc(last.id)}">${tileHead('Letztes Training', dateText(last.start_date_local, { weekday: 'short', day: 'numeric', month: 'short' }))}
-    ${S.details[last.id]?.route ? routeSvg(S.details[last.id].route) : ''}<p style="margin-top:10px;font-size:19px">${esc(last.name || L.SPORTS[L.sportOf(last, S.tags)].name)}</p><p class="sub">${actLine(last)}</p>${S.rpe[last.id] ? '' : '<p class="fine" style="margin-top:8px">Tippen: Analyse ansehen und Anstrengung eintragen</p>'}</button>`
-    : `<section class="tile">${tileHead('Letztes Training')}<p class="sub" style="margin-top:10px">Noch keine Trainings geladen.</p></section>`}
-  ${muscleTile()}
-  <button class="tile" data-act="race">${tileHead('Halbdistanz', S.race.date ? dateText(S.race.date, { day: 'numeric', month: 'short', year: 'numeric' }) : 'Datum offen')}
-    <p class="big" style="margin-top:8px">${cd.exact ? Math.max(0, cd.days) : `≈ ${cd.months}`} <small>${cd.exact ? 'Tage' : 'Monate'}</small></p><p class="sub">${esc(S.race.name || 'voraussichtlich September 2027')}</p>${hint ? `<p class="sub warn" style="margin-top:8px">${hint}</p>` : ''}</button>
-  </div>`;
+    <div class="bars" aria-hidden="true">${vol.days.map((d, i) => `<span style="height:100%;display:flex;flex-direction:column;justify-content:flex-end;align-items:center" class="fine ${d.date === t ? 'on' : ''}"><i class="${d.min ? '' : 'zero'}" style="height:${d.min / max * 78}px"></i>${WD[i]}</span>`).join('')}</div></button>`,
+    load: `<button class="tile" data-act="load">${tileHead('Trainingslast', '14 Tage')}${loadChart(series)}${loadLegend(series.at(-1))}</button>`,
+    last: last ? `<button class="tile" data-act="activity" data-id="${esc(last.id)}">${tileHead('Letztes Training', dateText(last.start_date_local, { weekday: 'short', day: 'numeric', month: 'short' }))}
+    ${S.details[last.id]?.route ? routeView(S.details[last.id].route) : ''}<p style="margin-top:10px;font-size:19px">${esc(last.name || L.SPORTS[L.sportOf(last, S.tags)].name)}</p><p class="sub">${actLine(last)}</p>${S.rpe[last.id] ? '' : '<p class="fine" style="margin-top:8px">Tippen: Analyse ansehen und Anstrengung eintragen</p>'}</button>`
+    : `<section class="tile">${tileHead('Letztes Training')}<p class="sub" style="margin-top:10px">Noch keine Trainings geladen.</p></section>`,
+    muscles: muscleTile(),
+    body: sc ? `<button class="tile" data-act="scanView">${tileHead('Körperwerte', dateText(sc.date, { day: 'numeric', month: 'short' }))}<p class="big" style="margin-top:8px">${sc.weight ? String(sc.weight).replace('.', ',') : L.fmt1(sc.m.waist)} <small>${sc.weight ? 'kg' : 'cm Taille'}</small></p><p class="sub">Taille ≈ ${L.fmt1(sc.m.waist)} cm · Hüfte ≈ ${L.fmt1(sc.m.hip)} cm</p></button>` : '',
+    food: `<button class="tile" data-act="food">${tileHead('Ernährung', 'Heute')}${f ? `<p class="big" style="margin-top:8px">${f.kcal ? Math.round(f.kcal).toLocaleString('de-DE') : '–'} <small>kcal</small></p><p class="sub">${[['Eiweiß', f.protein], ['Kohlenhydrate', f.carbs], ['Fett', f.fat]].filter((x) => x[1]).map((x) => `${x[0]} ${Math.round(x[1])} g`).join(' · ')}</p>` : '<p class="sub" style="margin-top:10px">Tippen, um Werte aus Yazio einzutragen</p>'}</button>`,
+    review: wk.n ? `<button class="tile" data-act="review">${tileHead('Wochenrückblick', `ab ${dateText(reviewWeek(t), { day: 'numeric', month: 'short' })}`)}<p style="font-size:19px;margin-top:10px">${wk.n} Einheiten, ${L.fmtMin(wk.min)}</p><p class="sub">${wk.next[0]}</p></button>` : '',
+    race: `<button class="tile" data-act="race">${tileHead('Halbdistanz', S.race.date ? dateText(S.race.date, { day: 'numeric', month: 'short', year: 'numeric' }) : 'Datum offen')}
+    <p class="big" style="margin-top:8px">${cd.exact ? Math.max(0, cd.days) : `≈ ${cd.months}`} <small>${cd.exact ? 'Tage' : 'Monate'}</small></p><p class="sub">${esc(S.race.name || 'voraussichtlich September 2027')}</p>${hint ? `<p class="sub warn" style="margin-top:8px">${hint}</p>` : ''}</button>`,
+  };
+
+  return `<header class="row"><p class="sub">${dateText(t, { weekday: 'short', day: 'numeric', month: 'long' })}</p><span class="row"><button class="btn" style="white-space:nowrap" data-act="coach">Coach fragen</button><button class="btn" style="width:46px;padding:0;font-size:20px" data-act="sync" ${busy || !key ? 'disabled' : ''} aria-label="${busy ? 'Daten werden geladen' : 'Daten aktualisieren'}">${busy ? '…' : '↻'}</button></span></header>
+  <h1>${mood}<br>${r.score == null ? 'Wie geht es dir?' : `Bereitschaft ${r.score}.`}</h1>
+  ${syncError ? `<p class="sub warn">${esc(syncError)}</p>` : ''}
+  <div class="grid home">${extras.order().filter((k) => !extras.hidden().includes(k)).map((k) => tiles[k]).join('')}</div>
+  <button class="btn full" style="margin-top:14px" data-act="arrange">Kacheln anordnen</button>`;
 }
 function muscleTile() {
   const s = Object.entries(S.sore[today()] || {}).sort((a, b) => b[1] - a[1]), weak = K.weakSpots(body.load().load, S.sore[today()]);
@@ -179,6 +189,7 @@ function planView() {
 // ---------- Trainings ----------
 function training() {
   return `<div class="narrow"><p class="sub">Alle Einheiten</p><h1>Deine <span>Trainings.</span></h1>
+  <button class="btn main full" style="margin-top:8px" data-act="review">Wochenrückblick ansehen</button>
   ${hidden ? `<p class="sub warn">${hidden} Einheiten kommen über Strava und dürfen nicht gelesen werden. Verbinde Coros direkt mit intervals.icu.</p>` : ''}
   <section class="tile" style="margin-top:18px;padding-block:6px">${S.activities.slice(0, 60).map((a) => `<button class="day" data-act="activity" data-id="${esc(a.id)}"><span class="d">${dateText(a.start_date_local, { month: 'short' })}<b>${L.parse(a.start_date_local).getDate()}</b></span>
     <span><strong>${L.SPORTS[L.sportOf(a, S.tags)].name}</strong><p>${actLine(a)}</p></span><span class="fine">${S.rpe[a.id] ? `${S.rpe[a.id]}/10` : '›'}</span></button>`).join('') || '<p class="sub" style="padding:14px 0">Noch keine Trainings. Verbinde intervals.icu unter „Mehr“.</p>'}</section></div>`;
@@ -194,6 +205,7 @@ function more() {
     <div><p class="sub" style="margin-bottom:8px">Einheiten pro Woche</p><div class="seg" role="group" aria-label="Einheiten pro Woche">${[4, 5, 6].map((n) => `<button data-act="count" data-v="${n}" aria-pressed="${S.count === n}">${n}</button>`).join('')}</div></div></section>
   <section class="tile stack">${tileHead('Hintergrund')}<p class="sub">Dein Foto bleibt auf diesem Gerät.</p><div class="two"><label class="btn" style="margin:0">Foto wählen<input type="file" accept="image/*" id="photo" hidden></label><button class="btn" data-act="noPhoto" ${photoUrl ? '' : 'disabled'}>Entfernen</button></div>
     <div><label for="dim">Abdunkeln</label><input type="range" id="dim" min="30" max="130" value="${S.dim}"></div></section>
+  <section class="tile stack">${tileHead('Startseite und Karte')}<button class="btn full" data-act="arrange">Kacheln anordnen</button>${S.map ? '<button class="btn full" data-act="mapOff">Karten ausschalten</button>' : '<p class="sub">Die Karte schaltest du bei einem Lauf mit GPS ein.</p>'}</section>
   <section class="tile stack">${tileHead('Datensicherung')}<p class="sub">Deine Eingaben liegen nur auf diesem Gerät. Sichere sie ab und zu in „Dateien“. Foto, Scan-Bilder und Schlüssel sind nicht enthalten.</p>
     <div class="two"><button class="btn" data-act="export">Sichern</button><label class="btn" style="margin:0">Laden<input type="file" accept="application/json,.json" id="import" hidden></label></div></section>
   <section class="tile stack">${tileHead('Alles löschen')}<p class="sub">Entfernt sämtliche Daten der App von diesem Gerät. Bei intervals.icu bleibt alles erhalten.</p><button class="btn danger full" data-act="wipe">Daten löschen …</button></section>
@@ -245,7 +257,7 @@ async function activity(id) {
   const show = (d) => {
     const s = L.sportOf(a, S.tags), z = a.icu_hr_zone_times, zt = z?.reduce((x, y) => x + y, 0), ld = L.loadOf(a, S.rpe);
     const x = (l, v) => (v ? `<div class="stat"><span>${l}</span><span>${v}</span></div>` : '');
-    openSheet(esc(a.name || L.SPORTS[s].name), `<p class="sub">${dateText(a.start_date_local)}, ${a.start_date_local.slice(11, 16)} Uhr</p>${d?.route ? routeSvg(d.route) : ''}
+    openSheet(esc(a.name || L.SPORTS[s].name), `<p class="sub">${dateText(a.start_date_local)}, ${a.start_date_local.slice(11, 16)} Uhr</p>${d?.route ? routeView(d.route) + (S.map ? '' : '<button class="btn full" data-act="mapOn" data-id="' + esc(a.id) + '">Auf echter Karte zeigen</button>') : ''}
     <div>${x('Dauer', L.fmtMin(L.minutes(a)))}${x('Strecke', L.distText(a, s))}${x(s === 'bike' ? 'Geschwindigkeit' : 'Tempo', L.paceText(a, s))}${x('Puls Ø / max.', a.average_heartrate && `${Math.round(a.average_heartrate)} / ${Math.round(a.max_heartrate || 0) || '–'}`)}${x('Höhenmeter', a.total_elevation_gain > 0 && `${Math.round(a.total_elevation_gain)} m`)}${x('Belastung', `${Math.round(ld.value)}${ld.estimated ? ' <i>geschätzt</i>' : ''}`)}</div>
     ${s === 'gym' || s === 'hyrox' ? `<button class="btn full" data-act="lift" data-v="${a.start_date_local.slice(0, 10)}">${S.lifts[a.start_date_local.slice(0, 10)]?.length ? 'Übungen ansehen' : 'Übungen eintragen'}</button>` : ''}
     <div role="group" aria-label="Anstrengung"><p style="font-weight:500;margin-bottom:8px">Wie hart war es?</p><div class="seg" style="grid-auto-flow:row;grid-template-columns:repeat(5,1fr)">${Array.from({ length: 10 }, (_, i) => `<button data-act="rpe" data-id="${esc(a.id)}" data-v="${i + 1}" aria-pressed="${S.rpe[a.id] === i + 1}">${i + 1}</button>`).join('')}</div><div class="ends"><span>1 sehr leicht</span><span>10 alles gegeben</span></div></div>
@@ -344,6 +356,11 @@ const A = {
   wipe: async () => { if (!confirm('Wirklich alles auf diesem Gerät löschen? Das lässt sich nicht rückgängig machen.')) return; await store.clear(); location.href = location.pathname; },
   skip: async () => { started = true; await store.set('started', true); render(); }, demo: () => { location.search = '?demo'; }, leaveDemo: () => { location.href = location.pathname; },
 };
+const extras = setupExtras({ S, save, render: () => render(), openSheet, sheet, toast, esc, today, dateText, getKey: () => key, $ });
+Object.assign(A, extras.actions, {
+  mapOn: (e) => { if (!confirm('Die Kartenbilder kommen von OpenStreetMap. Der Dienst sieht dabei deine Internetadresse und die Gegend deiner Strecke, aber nicht die Strecke selbst. Karte einschalten?')) return; S.map = true; save('map'); render(); activity(e.dataset.id); },
+  mapOff: () => { S.map = false; save('map'); render(); },
+});
 const scan = setupScan({ S, save, render: () => render(), openSheet, sheet, toast, today, dateText, $ });
 Object.assign(A, scan.actions);
 const body = setupBody({ scan, S, save, render: () => render(), openSheet, sheet, toast, esc, today, dateText, $ });

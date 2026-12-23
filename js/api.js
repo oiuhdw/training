@@ -20,7 +20,7 @@ async function get(path, key) {
 
 const A_KEYS = ['id', 'type', 'name', 'start_date_local', 'distance', 'moving_time', 'elapsed_time', 'average_heartrate', 'max_heartrate',
   'icu_training_load', 'total_elevation_gain', 'icu_hr_zone_times', 'source'];
-const W_KEYS = ['sleepSecs', 'sleepScore', 'restingHR', 'hrv', 'ctl', 'atl', 'weight'];
+const W_KEYS = ['sleepSecs', 'sleepScore', 'restingHR', 'hrv', 'ctl', 'atl', 'weight', 'kcalConsumed', 'protein', 'carbohydrates', 'fatTotal'];
 const pick = (o, ks) => Object.fromEntries(ks.filter((k) => o[k] != null).map((k) => [k, o[k]]));
 
 export async function fetchActivities(key, days = 120) {
