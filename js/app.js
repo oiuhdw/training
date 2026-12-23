@@ -1,6 +1,7 @@
 import * as L from './logic.js';
 import * as store from './store.js';
 import * as K from './strength.js';
+import { setupScan } from './scan.js';
 import { setupBody } from './bodyview.js';
 import { fetchActivities, fetchWellness, fetchStreams, runTest } from './api.js';
 
@@ -12,7 +13,7 @@ const dateText = (d, o = { weekday: 'long', day: 'numeric', month: 'long' }) => 
 const LEVEL = { voll: 'Training', locker: 'Locker', pause: 'Pause' };
 
 // Diese Felder landen in Speicher und Datensicherung. Der Schlüssel liegt getrennt und nie im Backup.
-const DEFAULTS = { activities: [], wellness: {}, checkins: {}, rpe: {}, tags: {}, details: {}, plans: {}, choice: {}, race: {}, sore: {}, lifts: {}, own: {}, free: [60, 60, 60, 60, 60, 90, 90], count: 6, dim: 100, lastSync: 0 };
+const DEFAULTS = { activities: [], wellness: {}, checkins: {}, rpe: {}, tags: {}, details: {}, plans: {}, choice: {}, race: {}, sore: {}, lifts: {}, own: {}, scans: [], profile: {}, free: [60, 60, 60, 60, 60, 90, 90], count: 6, dim: 100, lastSync: 0 };
 const S = structuredClone(DEFAULTS);
 let key = null, demo = false, tab = 'home', planMon = null, busy = false, syncError = null, hidden = 0, photoUrl = null;
 
@@ -193,7 +194,7 @@ function more() {
     <div><p class="sub" style="margin-bottom:8px">Einheiten pro Woche</p><div class="seg" role="group" aria-label="Einheiten pro Woche">${[4, 5, 6].map((n) => `<button data-act="count" data-v="${n}" aria-pressed="${S.count === n}">${n}</button>`).join('')}</div></div></section>
   <section class="tile stack">${tileHead('Hintergrund')}<p class="sub">Dein Foto bleibt auf diesem Gerät.</p><div class="two"><label class="btn" style="margin:0">Foto wählen<input type="file" accept="image/*" id="photo" hidden></label><button class="btn" data-act="noPhoto" ${photoUrl ? '' : 'disabled'}>Entfernen</button></div>
     <div><label for="dim">Abdunkeln</label><input type="range" id="dim" min="30" max="130" value="${S.dim}"></div></section>
-  <section class="tile stack">${tileHead('Datensicherung')}<p class="sub">Deine Eingaben liegen nur auf diesem Gerät. Sichere sie ab und zu in „Dateien“. Foto und Schlüssel sind nicht enthalten.</p>
+  <section class="tile stack">${tileHead('Datensicherung')}<p class="sub">Deine Eingaben liegen nur auf diesem Gerät. Sichere sie ab und zu in „Dateien“. Foto, Scan-Bilder und Schlüssel sind nicht enthalten.</p>
     <div class="two"><button class="btn" data-act="export">Sichern</button><label class="btn" style="margin:0">Laden<input type="file" accept="application/json,.json" id="import" hidden></label></div></section>
   <section class="tile stack">${tileHead('Alles löschen')}<p class="sub">Entfernt sämtliche Daten der App von diesem Gerät. Bei intervals.icu bleibt alles erhalten.</p><button class="btn danger full" data-act="wipe">Daten löschen …</button></section>
   <p class="fine">Bereitschaft und Vorschläge sind eine Orientierung aus einfachen Regeln, keine medizinische Beurteilung.</p></div>`;
@@ -343,7 +344,9 @@ const A = {
   wipe: async () => { if (!confirm('Wirklich alles auf diesem Gerät löschen? Das lässt sich nicht rückgängig machen.')) return; await store.clear(); location.href = location.pathname; },
   skip: async () => { started = true; await store.set('started', true); render(); }, demo: () => { location.search = '?demo'; }, leaveDemo: () => { location.href = location.pathname; },
 };
-const body = setupBody({ S, save, render: () => render(), openSheet, sheet, toast, esc, today, dateText, $ });
+const scan = setupScan({ S, save, render: () => render(), openSheet, sheet, toast, today, dateText, $ });
+Object.assign(A, scan.actions);
+const body = setupBody({ scan, S, save, render: () => render(), openSheet, sheet, toast, esc, today, dateText, $ });
 Object.assign(A, body.actions);
 // Geänderte Zeiten sollen wirken, aber selbst bearbeitete Wochen bleiben.
 function dropPlans() { const m = L.monday(today()); for (const k of Object.keys(S.plans)) if (k >= m && !S.plans[k].edited) delete S.plans[k]; save('plans'); }

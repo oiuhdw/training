@@ -1,6 +1,6 @@
 // Erst Netz, dann Zwischenspeicher: Updates kommen sofort an, offline läuft die letzte Fassung.
-const CACHE = 'training-v2';
-const FILES = ['./', 'css/app.css', 'js/app.js', 'js/api.js', 'js/store.js', 'js/logic.js', 'js/demo.js', 'js/strength.js', 'js/bodyview.js', 'js/body3d.js', 'vendor/three.module.min.js', 'assets/body.bin', 'manifest.webmanifest', 'icons/icon-180.png', 'icons/icon-192.png'];
+const CACHE = 'training-v3';
+const FILES = ['./', 'css/app.css', 'js/app.js', 'js/api.js', 'js/store.js', 'js/logic.js', 'js/demo.js', 'js/strength.js', 'js/bodyview.js', 'js/body3d.js', 'js/scan.js', 'js/scanmath.js', 'vendor/three.module.min.js', 'assets/body.bin', 'manifest.webmanifest', 'icons/icon-180.png', 'icons/icon-192.png'];
 self.addEventListener('install', (e) => { self.skipWaiting(); e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES))); });
 self.addEventListener('activate', (e) => e.waitUntil(caches.keys()
   .then((ks) => Promise.all(ks.filter((k) => k.startsWith('training-') && k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim())));

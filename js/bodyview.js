@@ -7,7 +7,7 @@ export const SORE = ['', '#ecc795', '#f2a660', '#ef8142', '#e25a34', '#c93328'];
 export const LOAD = ['#5f6a86', '#5870c4', '#7c96ff', '#c3d0ff'];
 const SORE_TEXT = ['kein Muskelkater', 'kaum spürbar', 'leicht', 'deutlich', 'stark', 'sehr stark'];
 
-export function setupBody({ S, save, render, openSheet, sheet, toast, esc, today, dateText, $ }) {
+export function setupBody({ scan, S, save, render, openSheet, sheet, toast, esc, today, dateText, $ }) {
   let mode = 'sore', fig = null, host = null, side = 0, days = 7, editing = null;
   const sore = () => S.sore[today()] || {};
   const load = (d = 7) => { const r = K.muscleLoad(today(), d, S); for (const m in r.load) r.load[m] *= 7 / d; return r; };
@@ -27,6 +27,7 @@ export function setupBody({ S, save, render, openSheet, sheet, toast, esc, today
       ${r.missing ? `<p class="sub warn">${r.missing === 1 ? 'Ein Gym-Training ist' : `${r.missing} Gym-Trainings sind`} nicht eingetragen und ${r.missing === 1 ? 'fehlt' : 'fehlen'} auf der Karte.</p>` : ''}
       <h2>Das könnte mehr vertragen</h2>${weak.length ? weak.map((w) => `<div class="note"><b>${K.MNAME[w.m]}</b><p class="sub">Zum Beispiel ${w.ex.join(' oder ')}</p></div>`).join('') : '<p class="sub">Alle großen Muskeln haben genug abbekommen.</p>'}
       <p class="fine">Die Karte zeigt, was du trainiert hast, nicht wie groß ein Muskel ist. Laufen, Rad und Schwimmen sind grob geschätzt.</p></section>`}
+    ${scan.section()}
     <section class="tile stack" style="margin-top:12px"><h2>Krafttagebuch</h2>${recent()}<button class="btn main full" data-act="lift" data-v="${t}">Heutiges Krafttraining eintragen</button><button class="btn full" data-act="liftProgress">Fortschritt ansehen</button></section></div>`;
   }
   const recent = () => Object.keys(S.lifts).filter((d) => S.lifts[d].length).sort().reverse().slice(0, 4).map((d) => `<button class="stat" style="width:100%" data-act="lift" data-v="${d}"><span>${dateText(d, { weekday: 'short', day: 'numeric', month: 'short' })}</span><span>${S.lifts[d].length} Übungen, ${S.lifts[d].reduce((a, x) => a + x.sets.filter(K.validSet).length, 0)} Sätze</span></button>`).join('');

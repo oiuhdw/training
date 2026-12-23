@@ -15,4 +15,5 @@ const run = async (mode, fn) => {
 export const useMemory = () => { memory = {}; }; // Beispielmodus: nichts wird gespeichert
 export const get = (k) => (memory ? Promise.resolve(memory[k]) : run('readonly', (s) => s.get(k)));
 export const set = (k, v) => (memory ? Promise.resolve(void (memory[k] = v)) : run('readwrite', (s) => s.put(v, k)));
+export const del = (k) => (memory ? Promise.resolve(void delete memory[k]) : run('readwrite', (s) => s.delete(k)));
 export const clear = () => run('readwrite', (s) => s.clear());
