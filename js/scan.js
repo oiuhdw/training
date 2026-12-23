@@ -133,7 +133,7 @@ export function setupScan({ S, save, render, openSheet, sheet, toast, today, dat
     if (!(height >= 120 && height <= 230)) return err('Bitte gib deine Größe in cm ein.');
     if (weight && !(weight >= 30 && weight <= 250)) return err('Bitte prüfe das Gewicht.');
     const tape = { waist: numOf('#tW'), neck: numOf('#tN'), hip: numOf('#tH') };
-    S.profile = { height, sex: $('#sSex').value }; save('profile');
+    S.profile = { ...S.profile, height, sex: $('#sSex').value }; save('profile');
     return { height, weight, sex: S.profile.sex, tape: tape.waist ? tape : null };
   }
   const stop = (c) => { c.stream?.getTracks().forEach((t) => t.stop()); c.lock?.release?.().catch(() => {}); };

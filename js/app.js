@@ -15,7 +15,7 @@ const dateText = (d, o = { weekday: 'long', day: 'numeric', month: 'long' }) => 
 const LEVEL = { voll: 'Training', locker: 'Locker', pause: 'Pause' };
 
 // Diese Felder landen in Speicher und Datensicherung. Der Schlüssel liegt getrennt und nie im Backup.
-const DEFAULTS = { activities: [], wellness: {}, checkins: {}, rpe: {}, tags: {}, details: {}, plans: {}, choice: {}, race: {}, sore: {}, lifts: {}, own: {}, scans: [], profile: {}, food: {}, tiles: {}, map: false, free: [60, 60, 60, 60, 60, 90, 90], count: 6, dim: 100, lastSync: 0 };
+const DEFAULTS = { activities: [], wellness: {}, checkins: {}, rpe: {}, tags: {}, details: {}, plans: {}, choice: {}, race: {}, sore: {}, lifts: {}, own: {}, scans: [], profile: {}, food: {}, tiles: {}, map: false, muscles: 0, free: [60, 60, 60, 60, 60, 90, 90], count: 6, dim: 100, lastSync: 0 };
 const S = structuredClone(DEFAULTS);
 let key = null, demo = false, tab = 'home', planMon = null, busy = false, syncError = null, hidden = 0, photoUrl = null;
 
@@ -148,7 +148,7 @@ function home() {
 }
 function muscleTile() {
   const s = Object.entries(S.sore[today()] || {}).sort((a, b) => b[1] - a[1]), weak = K.weakSpots(body.load().load, S.sore[today()]);
-  return `<button class="tile" data-act="tab" data-v="body">${tileHead('Muskeln', '7 Tage')}<p style="font-size:19px;margin-top:10px">${weak.length ? `Mehr für ${weak.map((w) => K.MNAME[w.m]).join(', ')}` : 'Alles gut verteilt'}</p><p class="sub">${s.length ? `Muskelkater: ${s.map(([m, v]) => `${K.MNAME[m]} ${v}/5`).join(', ')}` : 'Kein Muskelkater markiert'}</p></button>`;
+  return `<button class="tile" data-act="tab" data-v="body">${tileHead('Muskeln', '7 Tage')}<p style="font-size:19px;margin-top:10px">${weak.length ? `Mehr für ${weak.map((w) => K.MNAME[w.m]).join(', ')}` : 'Alles gut verteilt'}</p><p class="sub">${s.length ? `Muskelkater: ${K.soreText(Object.fromEntries(s))}` : 'Kein Muskelkater markiert'}</p></button>`;
 }
 function suggestion(rec, choice) {
   const s = todaySession(), done = actsOn(today()), level = choice || rec.level;
@@ -163,7 +163,7 @@ function suggestion(rec, choice) {
   const why = rec.level && !done.length ? `<p class="sub" style="margin-top:12px">Mein Vorschlag: <strong>${LEVEL[rec.level]}</strong>${rec.reasons.length ? ` (${rec.reasons.join(', ')})` : ''}. Du entscheidest:</p>
     <div class="seg" style="margin-top:8px" role="group" aria-label="Deine Entscheidung">${Object.entries(LEVEL).map(([k, n]) => `<button data-act="choose" data-v="${k}" aria-pressed="${level === k}">${n}</button>`).join('')}</div>` : '';
   const hurt = s?.min && level !== 'pause' && !done.length ? K.soreConflict(s.sport, S.sore[today()]) : [];
-  const sore = hurt.length ? `<p class="sub warn" style="margin-top:10px">Achtung, Muskelkater: ${hurt.map((m) => K.MNAME[m]).join(', ')}. Halte es dort locker oder tausche den Tag im Plan.</p>` : '';
+  const sore = hurt.length ? `<p class="sub warn" style="margin-top:10px">Achtung, Muskelkater: ${K.names(hurt).join(', ')}. Halte es dort locker oder tausche den Tag im Plan.</p>` : '';
   const pain = rec.pain ? '<p class="sub warn" style="margin-top:10px">Belaste die schmerzende Stelle nicht. Wenn es stark ist, anhält oder wiederkommt, lass es ärztlich ansehen.</p>' : '';
   return `<section class="tile">${tileHead('Heute', choice ? 'Von dir gewählt' : '')}${body}${sore}${why}${pain}${(s?.sport === 'gym' || s?.sport === 'hyrox') && level !== 'pause' ? `<button class="btn full" style="margin-top:10px" data-act="lift" data-v="${today()}">Übungen eintragen</button>` : ''}</section>`;
 }
@@ -332,6 +332,7 @@ async function importData(file) {
   try {
     const j = JSON.parse(await file.text()); if (j.app !== 'training' || !j.data) throw 0;
     for (const k of Object.keys(DEFAULTS)) { const v = j.data[k]; if (v != null && typeof v === typeof DEFAULTS[k] && Array.isArray(v) === Array.isArray(DEFAULTS[k])) S[k] = v; }
+    if (!j.data.muscles) S.muscles = 0; K.upgrade(S);
     await save(...Object.keys(DEFAULTS)); await store.set('started', true); setDim(); render(); toast('Sicherung geladen');
   } catch { toast('Das ist keine gültige Sicherung.'); }
 }
@@ -392,9 +393,10 @@ function render() {
 (async () => {
   if (navigator.standalone) document.documentElement.classList.add('standalone');
   demo = new URLSearchParams(location.search).has('demo');
-  if (demo) { store.useMemory(); Object.assign(S, (await import('./demo.js')).demo()); started = true; }
+  if (demo) { store.useMemory(); Object.assign(S, (await import('./demo.js')).demo()); K.upgrade(S); started = true; }
   else try {
     for (const k of Object.keys(DEFAULTS)) { const v = await store.get(k); if (v != null) S[k] = v; }
+    if (K.upgrade(S)) save('sore', 'muscles');
     await scan.init(); key = await store.get('key'); started = !!(await store.get('started')); const p = await store.get('photo'); if (p) showPhoto(p);
     navigator.storage?.persist?.();
   } catch { toast('Der Speicher ist nicht verfügbar. Nutze bitte kein privates Fenster.'); }

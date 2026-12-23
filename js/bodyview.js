@@ -8,19 +8,36 @@ export const LOAD = ['#5f6a86', '#5870c4', '#7c96ff', '#c3d0ff'];
 const SORE_TEXT = ['kein Muskelkater', 'kaum spürbar', 'leicht', 'deutlich', 'stark', 'sehr stark'];
 
 export function setupBody({ scan, S, save, render, openSheet, sheet, toast, esc, today, dateText, $ }) {
-  let mode = 'sore', fig = null, host = null, side = 0, days = 7, editing = null;
+  let mode = 'sore', fig = null, host = null, side = 0, days = 7, editing = null, sel = '', whole = false, shaped = '';
   const sore = () => S.sore[today()] || {};
   const load = (d = 7) => { const r = K.muscleLoad(today(), d, S); for (const m in r.load) r.load[m] *= 7 / d; return r; };
-  const muscleButtons = () => `<details><summary>Muskel aus einer Liste wählen</summary><div class="chips">${Object.entries(K.MNAME).map(([k, n]) => `<button class="btn" data-act="muscle" data-v="${k}">${n}</button>`).join('')}</div></details>`;
-
+  const muscleButtons = () => `<details><summary>Muskel aus einer Liste wählen</summary>${Object.values(K.GROUPS).map(([g, ms]) => `<p class="fine" style="margin:10px 0 6px">${g}</p><div class="chips">${Object.entries(ms).map(([k, n]) => `<button class="btn" data-act="muscle" data-v="${k}">${n}</button>`).join('')}</div>`).join('')}</details>`;
+  // Körperform: eigene Wahl, sonst Angabe beim Scan; Maße nur, wenn die Scans nicht gesperrt sind.
+  function shape() {
+    const sex = S.profile.figure ?? (S.profile.sex || ''), c = scan.locked() ? null : S.scans.at(-1);
+    return c ? { sex, height: c.height, waist: c.tape?.waist || c.m.waist, hip: c.m.hip, shoulder: c.m.shoulder, thigh: c.m.thigh } : { sex };
+  }
+  const figureForm = () => { const s = shape(); return `<details><summary>Figur anpassen</summary><div class="stack"><div class="seg">${[['m', 'Männlich'], ['f', 'Weiblich'], ['', 'Neutral']].map(([v, n]) => `<button data-act="figForm" data-v="${v}" aria-pressed="${s.sex === v}">${n}</button>`).join('')}</div><p class="fine">${s.height ? 'Taille, Hüfte, Schultern und Oberschenkel folgen grob deinem letzten Scan. Die Muskeln sind immer gleich stark gezeichnet, sie zeigen nicht deinen echten Muskelaufbau.' : scan.locked() ? 'Deine Scans sind gesperrt, deshalb siehst du die Standardfigur. Nach dem Entsperren passt sie sich deinen Maßen an.' : 'Nach deinem ersten Körper-Scan passt sich die Figur grob deinen Maßen an.'}</p></div></details>`; };
+  const ago = (d) => { const n = L.daysBetween(d, today()); return n === 0 ? 'heute' : n === 1 ? 'gestern' : `vor ${n} Tagen`; };
+  const tag = () => (sel ? `<b>${K.MNAME[sel]}</b><br>${sore()[sel] ? `Muskelkater ${sore()[sel]}/5` : 'kein Muskelkater'}` : '');
+  function info() {
+    if (!sel) return '<p class="sub">Tippe auf einen Muskel, um ihn auszuwählen.</p>';
+    const v = sore()[sel] || 0, l = load(7).load[sel], t = K.lastTrained(sel, today(), S), sib = K.siblings(sel).length > 1;
+    return `<div class="row"><h2>${K.MNAME[sel]}</h2><button class="x" data-act="muscleOff" aria-label="Auswahl aufheben">×</button></div>
+      <p class="sub">${t ? `Zuletzt trainiert: ${ago(t.date)} (${esc(t.by)})` : 'Noch kein Training eingetragen'}<br>${L.fmt1(l)} Sätze in 7 Tagen, ${K.LEVELS[K.loadLevel(l)]}</p>
+      <div role="group" aria-label="Muskelkater"><p style="font-weight:500;margin:10px 0 8px">Muskelkater heute</p><div class="seg">${[0, 1, 2, 3, 4, 5].map((n) => `<button data-act="setSore" data-m="${sel}" data-v="${n}" aria-pressed="${v === n}">${n}</button>`).join('')}</div><div class="ends"><span>keiner</span><span>sehr stark</span></div></div>
+      ${sib ? `<label class="check"><input type="checkbox" data-whole ${whole ? 'checked' : ''}><span>Für alle Teile übernehmen (${K.siblingName(sel)})</span></label>` : ''}
+      <p class="fine">Übungen: ${Object.values(K.EXERCISES).filter((e) => e.a.includes(sel)).slice(0, 3).map((e) => e.n).join(', ')}</p>`;
+  }
   function view() {
     const t = today(), s = sore(), marked = Object.entries(s).sort((a, b) => b[1] - a[1]), yest = S.sore[L.addDays(t, -1)];
     const r = load(days), weak = K.weakSpots(r.load, s);
     return `<div class="narrow"><p class="sub">Dein Körper</p><h1>${mode === 'sore' ? 'Wo spürst du <span>Muskelkater?</span>' : 'Was hast du <span>trainiert?</span>'}</h1>
     <div class="seg"><button data-act="bodyMode" data-v="sore" aria-pressed="${mode === 'sore'}">Muskelkater</button><button data-act="bodyMode" data-v="load" aria-pressed="${mode === 'load'}">Muskelkarte</button></div>
-    <section class="tile" style="margin-top:12px"><div id="figure"></div>
-      <div class="row" style="margin-top:6px"><p class="fine">Ziehen dreht, Tippen wählt</p><button class="btn" data-act="flip">Umdrehen</button></div>
-      <div class="ramp" aria-hidden="true">${(mode === 'sore' ? SORE.slice(1) : LOAD).map((c, i) => `<span><i style="background:${c}"></i>${mode === 'sore' ? i + 1 : K.LEVELS[i]}</span>`).join('')}</div>${muscleButtons()}</section>
+    <section class="tile" style="margin-top:12px"><div class="figwrap"><div id="figure"></div><p id="mname" ${sel ? '' : 'hidden'}>${tag()}</p><div class="figzoom"><button class="x" data-act="figZoom" data-v="1.6" aria-label="Vergrößern">+</button><button class="x" data-act="figZoom" data-v="0.625" aria-label="Verkleinern">−</button></div></div>
+      <div class="row" style="margin-top:6px"><p class="fine">Ziehen: drehen. Zwei Finger oder Doppeltipp: zoomen.</p><button class="btn" data-act="flip">Umdrehen</button></div>
+      <div id="minfo" aria-live="polite">${info()}</div>
+      <div class="ramp" aria-hidden="true">${(mode === 'sore' ? SORE.slice(1) : LOAD).map((c, i) => `<span><i style="background:${c}"></i>${mode === 'sore' ? i + 1 : K.LEVELS[i]}</span>`).join('')}</div>${muscleButtons()}${figureForm()}</section>
     ${mode === 'sore' ? `<section class="tile stack" style="margin-top:12px">${`<h2>Heute markiert</h2>`}${marked.length ? marked.map(([m, v]) => `<button class="stat" style="width:100%" data-act="muscle" data-v="${m}"><span>${K.MNAME[m]}</span><span>${v}/5 <i>${SORE_TEXT[v]}</i></span></button>`).join('') : '<p class="sub">Noch nichts. Tippe auf die Stelle an der Figur.</p>'}
       ${!marked.length && yest && Object.keys(yest).length ? '<button class="btn full" data-act="soreYesterday">Von gestern übernehmen</button>' : ''}</section>`
     : `<section class="tile stack" style="margin-top:12px"><div class="row"><h2>Zeitraum</h2><span class="pill">Sätze pro Woche</span></div><div class="seg">${[[7, '7 Tage'], [28, '4 Wochen']].map(([d, n]) => `<button data-act="bodyDays" data-v="${d}" aria-pressed="${days === d}">${n}</button>`).join('')}</div>
@@ -32,12 +49,14 @@ export function setupBody({ scan, S, save, render, openSheet, sheet, toast, esc,
   }
   const recent = () => Object.keys(S.lifts).filter((d) => S.lifts[d].length).sort().reverse().slice(0, 4).map((d) => `<button class="stat" style="width:100%" data-act="lift" data-v="${d}"><span>${dateText(d, { weekday: 'short', day: 'numeric', month: 'short' })}</span><span>${S.lifts[d].length} Übungen, ${S.lifts[d].reduce((a, x) => a + x.sets.filter(K.validSet).length, 0)} Sätze</span></button>`).join('');
 
+  let shown = '';
   function paint() {
     if (!fig) return;
     const c = {};
     if (mode === 'sore') for (const [m, v] of Object.entries(sore())) c[m] = SORE[v];
     else { const { load: l } = load(days); for (const m in l) c[m] = LOAD[K.loadLevel(l[m])]; }
-    fig.paint(c);
+    const sh = shape(), k = JSON.stringify(sh); if (k !== shaped) { shaped = k; fig.setShape(sh); }
+    fig.paint(c); if (sel !== shown) { shown = sel; fig.select(sel); }
   }
   // Die Figur bleibt beim Neuzeichnen der Seite erhalten, damit Drehung und Grafikspeicher nicht verloren gehen.
   async function after() {
@@ -45,15 +64,15 @@ export function setupBody({ scan, S, save, render, openSheet, sheet, toast, esc,
     if (host && fig) { slot.replaceWith(host); return paint(); }
     host = slot;
     const h = slot; h.innerHTML = '<p class="sub" style="text-align:center;padding-top:200px">Figur wird geladen …</p>';
-    try { const f = await mountBody(h, { onPick: muscle }); h.querySelector('p')?.remove(); if (h !== host) return f?.dispose(); fig = f; fig?.turn(side); paint(); }
+    try { const f = await (shaped = JSON.stringify(shape()), shown = '', mountBody(h, { onPick: pick, shape: shape() })); h.querySelector('p')?.remove(); if (h !== host) return f?.dispose(); fig = f; fig?.turn(side); paint(); }
     catch { h.innerHTML = '<p class="sub" style="padding:40px 0">Die 3D-Figur konnte nicht geladen werden. Du kannst die Muskeln unten aus der Liste wählen.</p>'; h.style.height = 'auto'; host = null; }
   }
 
-  function muscle(m) {
-    const v = sore()[m] || 0, l = load(7).load[m], ex = Object.entries(K.EXERCISES).filter(([, e]) => e.a.includes(m)).slice(0, 4).map(([, e]) => e.n);
-    openSheet(K.MNAME[m], `<div role="group" aria-label="Muskelkater"><p style="font-weight:500;margin-bottom:8px">Muskelkater heute</p><div class="seg">${[0, 1, 2, 3, 4, 5].map((n) => `<button data-act="setSore" data-m="${m}" data-v="${n}" aria-pressed="${v === n}">${n}</button>`).join('')}</div><div class="ends"><span>keiner</span><span>sehr stark</span></div></div>
-      <div class="stat"><span>Letzte 7 Tage</span><span>${L.fmt1(l)} Sätze <i>${K.LEVELS[K.loadLevel(l)]}</i></span></div><p class="sub">Übungen dafür: ${ex.join(', ')}</p>`);
-  }
+  // Nur die Karte und das Leuchten ändern; die Seite bleibt stehen, wo sie ist.
+  function pick(m) { sel = m === sel ? '' : m; const i = $('#minfo'); if (i) { i.innerHTML = info(); $('#mname').innerHTML = tag(); $('#mname').hidden = !sel; } paint(); }
+  function fromList(m) { sel = ''; pick(m); if (['reardelt', 'triceps', 'traps', 'midback', 'lats', 'lowerback', 'glutes', 'hamouter', 'haminner', 'calves', 'soleus'].includes(m) !== Math.cos(fig?.yaw ?? side) < 0) { side = side ? 0 : Math.PI; fig?.turn(side); } $('.figwrap')?.scrollIntoView({ block: 'start', behavior: 'smooth' }); }
+  document.addEventListener('change', (e) => { if ('whole' in (e.target.dataset || {})) { whole = e.target.checked; const v = sore()[sel]; if (whole && v) setSore(sel, v); } });
+  function setSore(m, v) { const t = today(), s = S.sore[t] ||= {}; for (const p of whole ? K.siblings(m) : [m]) if (v) s[p] = v; else delete s[p]; save('sore'); const y = scrollY; render(); scrollTo(0, y); }
 
   // ---------- Krafttagebuch ----------
   function lift(d) {
@@ -94,8 +113,9 @@ export function setupBody({ scan, S, save, render, openSheet, sheet, toast, esc,
     view, after, load, sore,
     actions: {
       bodyMode: (e) => { mode = e.dataset.v; render(); }, bodyDays: (e) => { days = +e.dataset.v; render(); },
-      flip: () => { side = Math.cos(fig?.yaw ?? side) > 0 ? Math.PI : 0; fig?.turn(side); }, muscle: (e) => muscle(e.dataset.v),
-      setSore: (e) => { const t = today(), v = +e.dataset.v, s = S.sore[t] ||= {}; if (v) s[e.dataset.m] = v; else delete s[e.dataset.m]; save('sore'); sheet.close(); render(); },
+      flip: () => { side = Math.cos(fig?.yaw ?? side) > 0 ? Math.PI : 0; fig?.reset(); fig?.turn(side); }, muscle: (e) => fromList(e.dataset.v), muscleOff: () => pick(''),
+      figZoom: (e) => fig?.zoomBy(+e.dataset.v), figForm: (e) => { S.profile = { ...S.profile, figure: e.dataset.v }; save('profile'); const y = scrollY; render(); scrollTo(0, y); },
+      setSore: (e) => setSore(e.dataset.m, +e.dataset.v),
       soreYesterday: () => { S.sore[today()] = { ...S.sore[L.addDays(today(), -1)] }; save('sore'); render(); },
       lift: (e) => lift(e.dataset.v), liftDone: () => { sheet.close(); toast('Gespeichert'); }, liftProgress: progressSheet,
       liftDel: (e) => { const it = S.lifts[editing][e.dataset.i]; if (it.sets.some(K.validSet) && !confirm('Diese Übung mit allen Sätzen entfernen?')) return; S.lifts[editing].splice(e.dataset.i, 1); save('lifts'); lift(editing); },

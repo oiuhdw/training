@@ -1,1 +1,1 @@
-`body.bin` ist aus dem MakeHuman-Grundmodell (hm08, CC0 1.0, Data Collection AB, Joel Palmius, Jonas Hauquier) abgeleitet: verkleinert, geglättet und mit Muskelbereichen versehen.
+`body.dat` ist aus dem MakeHuman-Grundmodell und dessen Formzielen (hm08, CC0 1.0, Data Collection AB, Joel Palmius, Jonas Hauquier) abgeleitet: Haltung, Kopf, Muskelrelief, Muskelbereiche und Verschattung sind mit `tools/body/` neu berechnet.
