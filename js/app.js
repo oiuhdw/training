@@ -1,5 +1,7 @@
 import * as L from './logic.js';
 import * as store from './store.js';
+import * as K from './strength.js';
+import { setupBody } from './bodyview.js';
 import { fetchActivities, fetchWellness, fetchStreams, runTest } from './api.js';
 
 const $ = (s) => document.querySelector(s);
@@ -10,7 +12,7 @@ const dateText = (d, o = { weekday: 'long', day: 'numeric', month: 'long' }) => 
 const LEVEL = { voll: 'Training', locker: 'Locker', pause: 'Pause' };
 
 // Diese Felder landen in Speicher und Datensicherung. Der Schlüssel liegt getrennt und nie im Backup.
-const DEFAULTS = { activities: [], wellness: {}, checkins: {}, rpe: {}, tags: {}, details: {}, plans: {}, choice: {}, race: {}, free: [60, 60, 60, 60, 60, 90, 90], count: 6, dim: 100, lastSync: 0 };
+const DEFAULTS = { activities: [], wellness: {}, checkins: {}, rpe: {}, tags: {}, details: {}, plans: {}, choice: {}, race: {}, sore: {}, lifts: {}, own: {}, free: [60, 60, 60, 60, 60, 90, 90], count: 6, dim: 100, lastSync: 0 };
 const S = structuredClone(DEFAULTS);
 let key = null, demo = false, tab = 'home', planMon = null, busy = false, syncError = null, hidden = 0, photoUrl = null;
 
@@ -128,9 +130,14 @@ function home() {
   ${last ? `<button class="tile" data-act="activity" data-id="${esc(last.id)}">${tileHead('Letztes Training', dateText(last.start_date_local, { weekday: 'short', day: 'numeric', month: 'short' }))}
     ${S.details[last.id]?.route ? routeSvg(S.details[last.id].route) : ''}<p style="margin-top:10px;font-size:19px">${esc(last.name || L.SPORTS[L.sportOf(last, S.tags)].name)}</p><p class="sub">${actLine(last)}</p>${S.rpe[last.id] ? '' : '<p class="fine" style="margin-top:8px">Tippen: Analyse ansehen und Anstrengung eintragen</p>'}</button>`
     : `<section class="tile">${tileHead('Letztes Training')}<p class="sub" style="margin-top:10px">Noch keine Trainings geladen.</p></section>`}
+  ${muscleTile()}
   <button class="tile" data-act="race">${tileHead('Halbdistanz', S.race.date ? dateText(S.race.date, { day: 'numeric', month: 'short', year: 'numeric' }) : 'Datum offen')}
     <p class="big" style="margin-top:8px">${cd.exact ? Math.max(0, cd.days) : `≈ ${cd.months}`} <small>${cd.exact ? 'Tage' : 'Monate'}</small></p><p class="sub">${esc(S.race.name || 'voraussichtlich September 2027')}</p>${hint ? `<p class="sub warn" style="margin-top:8px">${hint}</p>` : ''}</button>
   </div>`;
+}
+function muscleTile() {
+  const s = Object.entries(S.sore[today()] || {}).sort((a, b) => b[1] - a[1]), weak = K.weakSpots(body.load().load, S.sore[today()]);
+  return `<button class="tile" data-act="tab" data-v="body">${tileHead('Muskeln', '7 Tage')}<p style="font-size:19px;margin-top:10px">${weak.length ? `Mehr für ${weak.map((w) => K.MNAME[w.m]).join(', ')}` : 'Alles gut verteilt'}</p><p class="sub">${s.length ? `Muskelkater: ${s.map(([m, v]) => `${K.MNAME[m]} ${v}/5`).join(', ')}` : 'Kein Muskelkater markiert'}</p></button>`;
 }
 function suggestion(rec, choice) {
   const s = todaySession(), done = actsOn(today()), level = choice || rec.level;
@@ -144,8 +151,10 @@ function suggestion(rec, choice) {
   else { const x = L.sessionText(s, mon); body = `<p style="font-size:19px;margin-top:10px">${L.SPORTS[s.sport].name}, ${s.min} min</p><p class="sub"><strong>${x.title}.</strong> ${x.text}</p>`; }
   const why = rec.level && !done.length ? `<p class="sub" style="margin-top:12px">Mein Vorschlag: <strong>${LEVEL[rec.level]}</strong>${rec.reasons.length ? ` (${rec.reasons.join(', ')})` : ''}. Du entscheidest:</p>
     <div class="seg" style="margin-top:8px" role="group" aria-label="Deine Entscheidung">${Object.entries(LEVEL).map(([k, n]) => `<button data-act="choose" data-v="${k}" aria-pressed="${level === k}">${n}</button>`).join('')}</div>` : '';
+  const hurt = s?.min && level !== 'pause' && !done.length ? K.soreConflict(s.sport, S.sore[today()]) : [];
+  const sore = hurt.length ? `<p class="sub warn" style="margin-top:10px">Achtung, Muskelkater: ${hurt.map((m) => K.MNAME[m]).join(', ')}. Halte es dort locker oder tausche den Tag im Plan.</p>` : '';
   const pain = rec.pain ? '<p class="sub warn" style="margin-top:10px">Belaste die schmerzende Stelle nicht. Wenn es stark ist, anhält oder wiederkommt, lass es ärztlich ansehen.</p>' : '';
-  return `<section class="tile">${tileHead('Heute', choice ? 'Von dir gewählt' : '')}${body}${why}${pain}</section>`;
+  return `<section class="tile">${tileHead('Heute', choice ? 'Von dir gewählt' : '')}${body}${sore}${why}${pain}${(s?.sport === 'gym' || s?.sport === 'hyrox') && level !== 'pause' ? `<button class="btn full" style="margin-top:10px" data-act="lift" data-v="${today()}">Übungen eintragen</button>` : ''}</section>`;
 }
 
 // ---------- Plan ----------
@@ -204,7 +213,7 @@ let draft = {};
 const scale = (k, q, a, b, opts = [1, 2, 3, 4, 5]) => `<div role="group" aria-label="${q}"><p style="font-weight:500;margin-bottom:8px">${q}</p><div class="seg">${opts.map((o) => { const [v, n] = Array.isArray(o) ? o : [o, o]; return `<button data-act="draft" data-k="${k}" data-v="${v}" aria-pressed="${draft[k] === v}">${n}</button>`; }).join('')}</div>${a ? `<div class="ends"><span>${a}</span><span>${b}</span></div>` : ''}</div>`;
 function checkin() {
   const t = today(), w = S.wellness[t] || {};
-  openSheet('Wie geht es dir?', scale('fatigue', 'Müdigkeit', 'hellwach', 'völlig müde') + scale('soreness', 'Muskelkater', 'keiner', 'sehr stark') + scale('stress', 'Stress und Schule', 'entspannt', 'sehr viel')
+  openSheet('Wie geht es dir?', scale('fatigue', 'Müdigkeit', 'hellwach', 'völlig müde') + scale('soreness', 'Muskelkater', 'keiner', 'sehr stark') + '<p class="fine" style="margin-top:6px">Welcher Muskel? Das markierst du im Bereich „Körper“.</p>' + scale('stress', 'Stress und Schule', 'entspannt', 'sehr viel')
     + scale('pain', 'Schmerzen oder Verletzung', '', '', [[0, 'keine'], [1, 'leicht'], [2, 'spürbar'], [3, 'stark']])
     + `<div id="where" ${draft.pain ? '' : 'hidden'}><label for="painWhere">Wo tut es weh?</label><input id="painWhere" maxlength="80" value="${esc(draft.painWhere)}" placeholder="z. B. linkes Knie"></div>`
     + scale('free', 'Freie Zeit heute (Minuten)', '', '', [[0, '0'], [30, '30'], [45, '45'], [60, '60'], [90, '90'], [120, '120']])
@@ -212,6 +221,8 @@ function checkin() {
       ${w.sleepSecs > 0 ? '' : `<div><label for="sleep">Schlaf (h:min)</label><input id="sleep" inputmode="text" placeholder="7:30" value="${draft.sleep ? L.fmtH(draft.sleep).replace(' h ', ':') : ''}"></div>`}${w.restingHR > 0 ? '' : `<div><label for="rhr">Ruhepuls</label><input id="rhr" inputmode="numeric" placeholder="50" value="${draft.rhr ?? ''}"></div>`}</div></div>`)
     + '<p class="warn sub" id="err" role="alert"></p><button class="btn main full" data-act="saveCheckin">Speichern</button>');
 }
+// Markierter Muskelkater füllt die Frage im Check-in vor.
+const soreDefault = () => { const m = Math.max(0, ...Object.values(S.sore[today()] || {})); return m ? { soreness: Math.min(5, m + 1) } : {}; };
 function parseSleep(s) { const m = /^(\d{1,2})(?:[:.,](\d{1,2}))?$/.exec(s.trim()); if (!m) return null; const h = +m[1] + (m[2] ? (/:/.test(s) ? +m[2] / 60 : +`0.${m[2]}`) : 0); return h > 0 && h <= 16 ? h : null; }
 function saveCheckin() {
   const err = (m) => { $('#err').textContent = m; $('#err').scrollIntoView({ block: 'nearest' }); };
@@ -235,6 +246,7 @@ async function activity(id) {
     const x = (l, v) => (v ? `<div class="stat"><span>${l}</span><span>${v}</span></div>` : '');
     openSheet(esc(a.name || L.SPORTS[s].name), `<p class="sub">${dateText(a.start_date_local)}, ${a.start_date_local.slice(11, 16)} Uhr</p>${d?.route ? routeSvg(d.route) : ''}
     <div>${x('Dauer', L.fmtMin(L.minutes(a)))}${x('Strecke', L.distText(a, s))}${x(s === 'bike' ? 'Geschwindigkeit' : 'Tempo', L.paceText(a, s))}${x('Puls Ø / max.', a.average_heartrate && `${Math.round(a.average_heartrate)} / ${Math.round(a.max_heartrate || 0) || '–'}`)}${x('Höhenmeter', a.total_elevation_gain > 0 && `${Math.round(a.total_elevation_gain)} m`)}${x('Belastung', `${Math.round(ld.value)}${ld.estimated ? ' <i>geschätzt</i>' : ''}`)}</div>
+    ${s === 'gym' || s === 'hyrox' ? `<button class="btn full" data-act="lift" data-v="${a.start_date_local.slice(0, 10)}">${S.lifts[a.start_date_local.slice(0, 10)]?.length ? 'Übungen ansehen' : 'Übungen eintragen'}</button>` : ''}
     <div role="group" aria-label="Anstrengung"><p style="font-weight:500;margin-bottom:8px">Wie hart war es?</p><div class="seg" style="grid-auto-flow:row;grid-template-columns:repeat(5,1fr)">${Array.from({ length: 10 }, (_, i) => `<button data-act="rpe" data-id="${esc(a.id)}" data-v="${i + 1}" aria-pressed="${S.rpe[a.id] === i + 1}">${i + 1}</button>`).join('')}</div><div class="ends"><span>1 sehr leicht</span><span>10 alles gegeben</span></div></div>
     <h2>Analyse</h2>${L.analyse(a, S.activities, S.tags, S.rpe, d).map((n) => `<div class="note"><b>${n.t}</b><p class="sub">${n.x}</p></div>`).join('')}
     ${zt ? `<div><h2>Zeit je Pulszone</h2>${z.map((v, i) => `<div class="hbar"><span>Zone ${i + 1}</span><i style="width:${v / Math.max(...z) * 100}%"></i><span>${L.mmss(v)}</span></div>`).join('')}</div>` : ''}
@@ -313,7 +325,7 @@ async function importData(file) {
 
 // ---------- Aktionen ----------
 const A = {
-  sync: () => sync(true), checkin: () => { draft = { free: S.free[L.weekday(today())], ...S.checkins[today()] }; checkin(); }, why, saveCheckin, saveDay, connect, export: exportData,
+  sync: () => sync(true), checkin: () => { draft = { free: S.free[L.weekday(today())], ...soreDefault(), ...S.checkins[today()] }; checkin(); }, why, saveCheckin, saveDay, connect, export: exportData,
   volume: volumeSheet, load: loadSheet, activity: (e) => activity(e.dataset.id), editDay: (e) => editDay(e.dataset.id), close: () => sheet.close(),
   draft: (e) => { draft[e.dataset.k] = +e.dataset.v; e.parentElement.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', b === e)); if (e.dataset.k === 'pain') $('#where').hidden = !draft.pain; },
   choose: (e) => { S.choice[today()] = e.dataset.v; save('choice'); render(); },
@@ -331,6 +343,8 @@ const A = {
   wipe: async () => { if (!confirm('Wirklich alles auf diesem Gerät löschen? Das lässt sich nicht rückgängig machen.')) return; await store.clear(); location.href = location.pathname; },
   skip: async () => { started = true; await store.set('started', true); render(); }, demo: () => { location.search = '?demo'; }, leaveDemo: () => { location.href = location.pathname; },
 };
+const body = setupBody({ S, save, render: () => render(), openSheet, sheet, toast, esc, today, dateText, $ });
+Object.assign(A, body.actions);
 // Geänderte Zeiten sollen wirken, aber selbst bearbeitete Wochen bleiben.
 function dropPlans() { const m = L.monday(today()); for (const k of Object.keys(S.plans)) if (k >= m && !S.plans[k].edited) delete S.plans[k]; save('plans'); }
 let started = false;
@@ -347,11 +361,12 @@ document.addEventListener('change', (e) => {
 // Morgens bleibt die App oft im Hintergrund offen: beim Zurückkommen neuen Tag und neue Daten holen.
 document.addEventListener('visibilitychange', () => { if (!document.hidden && started) { if (!sheet.open) render(); sync(); } });
 
-const ICON = { home: 'M4 11l8-7 8 7v9h-5v-6H9v6H4z', plan: 'M5 6h14v14H5zM5 10h14M9 3v4M15 3v4', training: 'M3 12h4l3-8 4 16 3-8h4', more: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 4.8v4.4M9 14.8v4.4' };
+const ICON = { body: 'M12 7.2a2.4 2.4 0 100-4.8 2.4 2.4 0 000 4.8zM5 10l5-1h4l5 1M10 9v6l-1.5 6.5M14 9v6l1.5 6.5M10 15h4', home: 'M4 11l8-7 8 7v9h-5v-6H9v6H4z', plan: 'M5 6h14v14H5zM5 10h14M9 3v4M15 3v4', training: 'M3 12h4l3-8 4 16 3-8h4', more: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 4.8v4.4M9 14.8v4.4' };
 function render() {
   $('#nav').hidden = !started; $('#nav').style.display = started ? '' : 'none';
-  $('#nav').innerHTML = [['home', 'Heute'], ['plan', 'Plan'], ['training', 'Training'], ['more', 'Mehr']].map(([k, n]) => `<button data-act="tab" data-v="${k}" ${tab === k ? 'aria-current="page"' : ''}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICON[k]}"/></svg>${n}</button>`).join('');
-  $('#main').innerHTML = (demo ? '<div class="demo row"><span>Erfundene Beispieldaten</span><button data-act="leaveDemo">Beenden</button></div>' : '') + (!started ? welcome() : { home, plan: planView, training, more }[tab]());
+  $('#nav').innerHTML = [['home', 'Heute'], ['plan', 'Plan'], ['training', 'Training'], ['body', 'Körper'], ['more', 'Mehr']].map(([k, n]) => `<button data-act="tab" data-v="${k}" ${tab === k ? 'aria-current="page"' : ''}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICON[k]}"/></svg>${n}</button>`).join('');
+  $('#main').innerHTML = (demo ? '<div class="demo row"><span>Erfundene Beispieldaten</span><button data-act="leaveDemo">Beenden</button></div>' : '') + (!started ? welcome() : { home, plan: planView, training, body: body.view, more }[tab]());
+  body.after();
 }
 
 (async () => {

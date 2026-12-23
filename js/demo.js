@@ -22,5 +22,7 @@ export function demo() {
     wellness[d] = { sleepSecs: (i ? 7.3 + rnd() * 1.1 - 0.5 : 7.1) * 3600, restingHR: i ? 49 + Math.round(rnd() * 3) : 50, hrv: 66 + rnd() * 10, ctl, atl };
   }
   checkins[t] = { fatigue: 3, soreness: 2, stress: 3, pain: 0, free: 60 };
-  return { activities, wellness, checkins, rpe, details, lastSync: Date.now() };
+  const lifts = {}, y = (i, items) => { lifts[addDays(t, -i)] = items; }, st = (kg, ...ns) => ns.map((n) => ({ kg, n }));
+  for (const i of [30, 23, 16, 9, 2]) y(i, [{ ex: 'squat', sets: st(90 - i / 2, 8, 8, 6) }, { ex: 'bench', sets: st(62.5 - Math.round(i / 6) * 2.5, 8, 7, 7) }, { ex: 'row', sets: st(55, 10, 10, 9) }]);
+  return { sore: { [t]: { quads: 4, chest: 2 } }, lifts, activities, wellness, checkins, rpe, details, lastSync: Date.now() };
 }
