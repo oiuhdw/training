@@ -133,7 +133,7 @@ function home() {
     ${S.details[last.id]?.route ? routeView(S.details[last.id].route) : ''}<p style="margin-top:10px;font-size:19px">${esc(last.name || L.SPORTS[L.sportOf(last, S.tags)].name)}</p><p class="sub">${actLine(last)}</p>${S.rpe[last.id] ? '' : '<p class="fine" style="margin-top:8px">Tippen: Analyse ansehen und Anstrengung eintragen</p>'}</button>`
     : `<section class="tile">${tileHead('Letztes Training')}<p class="sub" style="margin-top:10px">Noch keine Trainings geladen.</p></section>`,
     muscles: muscleTile(),
-    body: sc ? `<button class="tile" data-act="scanView">${tileHead('Körperwerte', dateText(sc.date, { day: 'numeric', month: 'short' }))}<p class="big" style="margin-top:8px">${sc.weight ? String(sc.weight).replace('.', ',') : L.fmt1(sc.m.waist)} <small>${sc.weight ? 'kg' : 'cm Taille'}</small></p><p class="sub">Taille ≈ ${L.fmt1(sc.m.waist)} cm · Hüfte ≈ ${L.fmt1(sc.m.hip)} cm</p></button>` : '',
+    body: sc && scan.locked() ? `<button class="tile" data-act="scanView">${tileHead('Körperwerte', 'Gesperrt')}<p class="sub" style="margin-top:10px">Tippen, um mit deinem Code zu entsperren</p></button>` : sc ? `<button class="tile" data-act="scanView">${tileHead('Körperwerte', dateText(sc.date, { day: 'numeric', month: 'short' }))}<p class="big" style="margin-top:8px">${sc.weight ? String(sc.weight).replace('.', ',') : L.fmt1(sc.m.waist)} <small>${sc.weight ? 'kg' : 'cm Taille'}</small></p><p class="sub">Taille ≈ ${L.fmt1(sc.m.waist)} cm · Hüfte ≈ ${L.fmt1(sc.m.hip)} cm</p></button>` : '',
     food: `<button class="tile" data-act="food">${tileHead('Ernährung', 'Heute')}${f ? `<p class="big" style="margin-top:8px">${f.kcal ? Math.round(f.kcal).toLocaleString('de-DE') : '–'} <small>kcal</small></p><p class="sub">${[['Eiweiß', f.protein], ['Kohlenhydrate', f.carbs], ['Fett', f.fat]].filter((x) => x[1]).map((x) => `${x[0]} ${Math.round(x[1])} g`).join(' · ')}</p>` : '<p class="sub" style="margin-top:10px">Tippen, um Werte aus Yazio einzutragen</p>'}</button>`,
     review: wk.n ? `<button class="tile" data-act="review">${tileHead('Wochenrückblick', `ab ${dateText(reviewWeek(t), { day: 'numeric', month: 'short' })}`)}<p style="font-size:19px;margin-top:10px">${wk.n} Einheiten, ${L.fmtMin(wk.min)}</p><p class="sub">${wk.next[0]}</p></button>` : '',
     race: `<button class="tile" data-act="race">${tileHead('Halbdistanz', S.race.date ? dateText(S.race.date, { day: 'numeric', month: 'short', year: 'numeric' }) : 'Datum offen')}
@@ -356,13 +356,13 @@ const A = {
   wipe: async () => { if (!confirm('Wirklich alles auf diesem Gerät löschen? Das lässt sich nicht rückgängig machen.')) return; await store.clear(); location.href = location.pathname; },
   skip: async () => { started = true; await store.set('started', true); render(); }, demo: () => { location.search = '?demo'; }, leaveDemo: () => { location.href = location.pathname; },
 };
-const extras = setupExtras({ S, save, render: () => render(), openSheet, sheet, toast, esc, today, dateText, getKey: () => key, $ });
+const extras = setupExtras({ S, save, render: () => render(), openSheet, sheet, toast, esc, today, dateText, getKey: () => key, scanLocked: () => scan.locked(), $ });
 Object.assign(A, extras.actions, {
   mapOn: (e) => { if (!confirm('Die Kartenbilder kommen von OpenStreetMap. Der Dienst sieht dabei deine Internetadresse und die Gegend deiner Strecke, aber nicht die Strecke selbst. Karte einschalten?')) return; S.map = true; save('map'); render(); activity(e.dataset.id); },
   mapOff: () => { S.map = false; save('map'); render(); },
 });
 const scan = setupScan({ S, save, render: () => render(), openSheet, sheet, toast, today, dateText, $ });
-Object.assign(A, scan.actions);
+Object.assign(A, scan.actions, { export: () => { if (!scan.locked()) return exportData(); scan.gate(() => toast('Entsperrt. Tippe noch einmal auf Sichern.'))(); } });
 const body = setupBody({ scan, S, save, render: () => render(), openSheet, sheet, toast, esc, today, dateText, $ });
 Object.assign(A, body.actions);
 // Geänderte Zeiten sollen wirken, aber selbst bearbeitete Wochen bleiben.
@@ -395,7 +395,7 @@ function render() {
   if (demo) { store.useMemory(); Object.assign(S, (await import('./demo.js')).demo()); started = true; }
   else try {
     for (const k of Object.keys(DEFAULTS)) { const v = await store.get(k); if (v != null) S[k] = v; }
-    key = await store.get('key'); started = !!(await store.get('started')); const p = await store.get('photo'); if (p) showPhoto(p);
+    await scan.init(); key = await store.get('key'); started = !!(await store.get('started')); const p = await store.get('photo'); if (p) showPhoto(p);
     navigator.storage?.persist?.();
   } catch { toast('Der Speicher ist nicht verfügbar. Nutze bitte kein privates Fenster.'); }
   setDim(); render(); sync();

@@ -5,7 +5,7 @@ import * as R from './review.js';
 export const TILES = { ready: 'Bereitschaft', today: 'Heute', volume: 'Wochenumfang', load: 'Trainingslast', last: 'Letztes Training', muscles: 'Muskeln', body: 'Körperwerte', food: 'Ernährung', review: 'Wochenrückblick', race: 'Wettkampf' };
 const QUESTIONS = ['Was soll ich heute trainieren und warum?', 'Wie werde ich im Schwimmen besser?', 'Wie steigere ich mein Laufen sicher auf 21 km?', 'Trainiere ich gerade zu viel oder zu wenig?'];
 
-export function setupExtras({ S, save, render, openSheet, sheet, toast, esc, today, dateText, getKey, $ }) {
+export function setupExtras({ S, save, render, openSheet, sheet, toast, esc, today, dateText, getKey, scanLocked, $ }) {
   const order = () => { const o = (S.tiles.order || []).filter((k) => TILES[k]); return [...o, ...Object.keys(TILES).filter((k) => !o.includes(k))]; };
   const hidden = () => S.tiles.hidden || [];
 
@@ -21,21 +21,21 @@ export function setupExtras({ S, save, render, openSheet, sheet, toast, esc, tod
   function coach() {
     openSheet('Coach fragen', `<div><label for="q">Deine Frage</label><textarea id="q" rows="3" maxlength="800" placeholder="Zum Beispiel: Wie teile ich diese Woche ein?">${esc(asked)}</textarea></div>
       <div class="chips">${QUESTIONS.map((q) => `<button class="btn" data-act="ask">${q}</button>`).join('')}</div>
-      <fieldset><legend class="l">Diese Daten mitgeben</legend>${Object.entries(R.COACH).map(([k, n]) => `<label class="check"><input type="checkbox" data-use="${k}" ${use[k] ? 'checked' : ''}><span>${n}</span></label>`).join('')}</fieldset>
+      <fieldset><legend class="l">Diese Daten mitgeben</legend>${Object.entries(R.COACH).map(([k, n]) => `<label class="check"><input type="checkbox" data-use="${k}" ${k === 'body' && scanLocked() ? 'disabled' : use[k] ? 'checked' : ''}><span>${n}${k === 'body' && scanLocked() ? ' (gesperrt, erst unter Körper entsperren)' : ''}</span></label>`).join('')}</fieldset>
       <button class="btn main full" data-act="coachCopy">Frage mit Daten kopieren</button>
       <div class="two"><a class="btn" href="https://claude.ai/new" target="_blank" rel="noopener noreferrer">Claude öffnen</a><a class="btn" href="https://chatgpt.com/" target="_blank" rel="noopener noreferrer">ChatGPT öffnen</a></div>
       <p class="fine">So geht es: kopieren, Claude oder ChatGPT öffnen, einfügen, absenden. Was du einfügst, sieht der jeweilige Anbieter. Scan-Bilder, Orte und Strecken sind nie dabei.</p>
       <details><summary>Text vorher ansehen</summary><pre id="pre"></pre></details>`);
     sheet.querySelector('details').ontoggle = () => { $('#pre').textContent = text(); };
   }
-  const text = () => { asked = $('#q').value.trim(); return R.coachText(asked || QUESTIONS[0], S, use, today()); };
+  const text = () => { asked = $('#q').value.trim(); return R.coachText(asked || QUESTIONS[0], S, { ...use, body: use.body && !scanLocked() }, today()); };
   async function copy() {
     const t = text(); if (!asked) { $('#q').value = asked = QUESTIONS[0]; }
     try { await navigator.clipboard.writeText(t); toast('Kopiert. Jetzt im Coach einfügen.'); } catch { sheet.querySelector('details').open = true; $('#pre').textContent = t; toast('Bitte den Text unten von Hand kopieren.'); }
   }
 
   function food() {
-    const t = today(), f = R.foodOf(t, S) || {}, i = (id, n, v) => `<div><label for="${id}">${n}</label><input id="${id}" inputmode="decimal" value="${v ? Math.round(v) : ''}"></div>`, w = [...S.scans].reverse().find((s) => s.weight)?.weight;
+    const t = today(), f = R.foodOf(t, S) || {}, i = (id, n, v) => `<div><label for="${id}">${n}</label><input id="${id}" inputmode="decimal" value="${v ? Math.round(v) : ''}"></div>`, w = !scanLocked() && [...S.scans].reverse().find((s) => s.weight)?.weight;
     openSheet('Ernährung heute', `<p class="sub">Trag die Tageswerte aus Yazio ein oder richte einmal die automatische Übernahme ein.</p><div class="two">${i('fK', 'Kalorien (kcal)', f.kcal)}${i('fP', 'Eiweiß (g)', f.protein)}${i('fC', 'Kohlenhydrate (g)', f.carbs)}${i('fF', 'Fett (g)', f.fat)}</div>${w && f.protein ? `<p class="fine">Eiweiß: ${L.fmt1(f.protein / w)} g pro kg Körpergewicht</p>` : ''}
       <button class="btn main full" data-act="foodSave">Speichern</button>
       <details><summary>Automatisch aus Yazio übernehmen</summary><div class="stack"><p class="sub">Yazio schreibt in Apple Health. Eine Web-App darf Health nicht lesen, ein iPhone-Kurzbefehl schon. Er schickt die Werte an intervals.icu, und die App holt sie dort ab. Deine Ernährungswerte liegen dann auch bei intervals.icu.</p>

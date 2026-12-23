@@ -1,5 +1,6 @@
 // Körper-Scan: Aufnahme und Auswertung laufen vollständig auf diesem Gerät.
 import * as store from './store.js';
+import * as K from './lock.js';
 import * as M from './scanmath.js';
 import * as L from './logic.js';
 
@@ -14,17 +15,54 @@ const NAMES = { waist: 'Taille (Umfang)', hip: 'Hüfte (Umfang)', shoulder: 'Sch
 const VIEWS = 24, TURN = 16000, EVERY = 250;
 
 export function setupScan({ S, save, render, openSheet, sheet, toast, today, dateText, $ }) {
-  let cam = null, urls = [];
+  let cam = null, urls = [], lock = null, key = null, next = null, busy = false;
+  const locked = () => !!lock && !key;
   const cm = (x) => `${L.fmt1(x)} cm`, range = ([a, b]) => `${Math.round(a)}–${Math.round(b)} kg`;
   const latestWeight = () => { const d = Object.keys(S.wellness).filter((k) => S.wellness[k].weight > 0).sort().pop(); return S.scans.at(-1)?.weight || (d && Math.round(S.wellness[d].weight * 10) / 10) || ''; };
   const values = (s) => { const bf = M.bodyFat({ sex: s.sex, height: s.height, waist: s.m.waist, tape: s.tape }); return { bf, ms: M.masses(s.weight, bf) }; };
 
+  // ---------- Sperre ----------
+  const init = async () => { lock = (await store.get('scanlock')) || null; };
+  const gate = (fn) => (...a) => { if (!locked()) return fn(...a); next = () => fn(...a); ask(); };
+  const field = (id, name) => `<div><label for="${id}">${name}</label><input id="${id}" type="password" inputmode="numeric" autocomplete="off" maxlength="32"></div>`;
+  const form = (title, html, act, label) => { openSheet(title, `${html}<p class="warn sub" id="err" role="alert"></p><button class="btn main full" data-act="${act}">${label}</button>`); sheet.dataset.scan = '1'; sheet.querySelectorAll('input').forEach((i) => { i.onkeydown = (e) => { if (e.key === 'Enter') sheet.querySelector(`[data-act=${act}]`).click(); }; }); sheet.querySelector('input').focus(); };
+  const fail = (m) => { const e = $('#err'); if (e) e.textContent = m; };
+  const once = (fn) => async (...a) => { if (busy) return; busy = true; try { await fn(...a); } catch { fail('Das hat nicht geklappt. Versuch es noch einmal.'); } finally { busy = false; } };
+  function ask() { form('Scans gesperrt', field('code', 'Dein Code'), 'lockOpen', 'Entsperren'); sheet.insertAdjacentHTML('beforeend', '<button class="btn full" data-act="lockForgot">Code vergessen</button>'); }
+  // Prüft den Code samt Wartezeit; Fehlversuche überstehen einen Neustart.
+  async function check(code, fn) {
+    const wait = lock.until - Date.now(); if (wait > 0) return fail(`Zu viele Versuche. Warte noch ${Math.ceil(wait / 1000)} Sekunden.`), null;
+    fail('Wird geprüft …'); const r = await fn(code);
+    if (!r) { lock.fails++; lock.until = Date.now() + K.pause(lock.fails); await store.set('scanlock', lock); fail(K.pause(lock.fails) ? `Falscher Code. Warte ${K.pause(lock.fails) / 1000} Sekunden.` : 'Falscher Code.'); return null; }
+    if (lock.fails) { lock.fails = lock.until = 0; await store.set('scanlock', lock); } return r;
+  }
+  async function convert(k, on) { for (const s of S.scans) { const v = await store.get('scan:' + s.id); if (v?.length && K.sealed(v) !== on) await store.set('scan:' + s.id, await (on ? K.seal(v, k) : K.unseal(v, k))); } }
+  const unlock = once(async () => {
+    const k = await check($('#code').value, (c) => K.open(lock, c)); if (!k || document.hidden || !sheet.open || !$('#code')) return;
+    key = k; await convert(k, true); const go = next; next = null; sheet.close(); render(); go?.();
+  });
+  const setup = () => form('Scans mit Code schützen', `<p class="sub">Die Bilder werden mit deinem Code verschlüsselt. Nimm nicht den Code deines iPhones.</p>${field('c1', 'Neuer Code (mindestens 6 Ziffern)')}${field('c2', 'Code wiederholen')}<p class="note sub">Merk dir den Code gut. Ohne ihn sind die Bilder verloren, niemand kann sie wiederherstellen.</p>`, 'lockSave', 'Sperre einschalten');
+  const fresh = () => { const a = $('#c1').value; if (!K.validCode(a)) return fail('Bitte mindestens 6 Ziffern eingeben.'), null; if (/^(\d)\1+$/.test(a) || '01234567890'.includes(a) || '09876543210'.includes(a)) return fail('Dieser Code ist zu leicht zu erraten.'), null; if (a !== $('#c2').value) return fail('Die beiden Codes sind verschieden.'), null; return a; };
+  const saveLock = once(async () => {
+    const c = fresh(); if (!c || lock) return; fail('Bilder werden verschlüsselt …');
+    const n = await K.create(c); await store.set('scanlock', n.lock); lock = n.lock; key = n.key; await convert(key, true);
+    free(); sheet.close(); render(); toast('Sperre ist an');
+  });
+  const change = () => form('Code ändern', field('c0', 'Bisheriger Code') + field('c1', 'Neuer Code (mindestens 6 Ziffern)') + field('c2', 'Neuen Code wiederholen'), 'lockRecode', 'Code ändern');
+  const recode = once(async () => { const c = fresh(); if (!c) return; const n = await check($('#c0').value, (o) => K.recode(lock, o, c)); if (!n) return; await store.set('scanlock', n); lock = n; sheet.close(); toast('Code geändert'); });
+  const remove = () => { form('Sperre ausschalten', `<p class="sub">Die Bilder liegen danach wieder unverschlüsselt auf diesem Gerät.</p>${field('code', 'Dein Code')}`, 'lockRemove', 'Sperre ausschalten'); };
+  const removeNow = once(async () => { const k = await check($('#code').value, (c) => K.open(lock, c)); if (!k) return; await convert(k, false); await store.del('scanlock'); lock = key = null; sheet.close(); render(); toast('Sperre ist aus'); });
+  const forgot = once(async () => { if (!confirm('Ohne Code lassen sich die Bilder nicht öffnen. Alle Scans mit Bildern und Maßen löschen und neu anfangen?')) return; for (const s of S.scans) await store.del('scan:' + s.id); S.scans = []; await save('scans'); await store.del('scanlock'); lock = key = next = null; sheet.close(); render(); toast('Alle Scans gelöscht'); });
+  function lockNow() { if (!lock || !key) return; key = next = null; closeCamera(); if (sheet.open) sheet.close(); free(); render(); }
+
   function section() {
+    if (locked()) return `<section class="tile stack" style="margin-top:12px"><div class="row"><h2>Körper-Scan</h2><span class="pill">Gesperrt</span></div><p class="sub">Bilder und Maße sind mit deinem Code geschützt.</p><button class="btn main full" data-act="lockAsk">Entsperren</button></section>`;
     const s = S.scans.at(-1);
     return `<section class="tile stack" style="margin-top:12px"><div class="row"><h2>Körper-Scan</h2>${s ? `<span class="pill">${dateText(s.date, { day: 'numeric', month: 'short' })}</span>` : ''}</div>
       ${s ? `<div>${facts(s)}</div>${trend()}` : '<p class="sub">Stell dein Handy auf und dreh dich einmal langsam. Die App hält dich von allen Seiten fest und misst deine Umrisse, damit du Veränderungen siehst.</p>'}
       <button class="btn ${s ? '' : 'main'} full" data-act="scanStart">Neuer Scan</button>${s ? '<button class="btn full" data-act="scanView">Ansehen und vergleichen</button>' : ''}
-      <p class="fine">Aufnahme und Auswertung bleiben auf diesem Gerät.</p></section>`;
+      ${lock ? '<button class="btn full" data-act="lockNow">Jetzt sperren</button><div class="two"><button class="btn" data-act="lockChange">Code ändern</button><button class="btn" data-act="lockOff">Sperre ausschalten</button></div>' : '<button class="btn full" data-act="lockSetup">Mit Code schützen</button>'}
+      <p class="fine">Aufnahme und Auswertung bleiben auf diesem Gerät.${lock ? ' Sobald du die App verlässt, sperrt sie die Scans wieder.' : ''}</p></section>`;
   }
   const facts = (s) => { const { bf, ms } = values(s), x = (a, b) => `<div class="stat"><span>${a}</span><span>${b}</span></div>`;
     return Object.keys(NAMES).filter((k) => s.m[k]).map((k) => x(NAMES[k], `≈ ${cm(s.m[k])}`)).join('')
@@ -121,7 +159,7 @@ export function setupScan({ S, save, render, openSheet, sheet, toast, today, dat
     }
     if (!me.on) return;
     const { height, weight, sex, tape } = me.input, id = 's' + Date.now();
-    try { await store.set('scan:' + id, views); } catch { return failed('Der Speicher reicht nicht. Lösche ältere Scans und versuch es noch einmal.', me); }
+    try { await store.set('scan:' + id, lock ? await K.seal(views, key) : views); } catch { return failed('Der Speicher reicht nicht. Lösche ältere Scans und versuch es noch einmal.', me); }
     S.scans.push({ id, date: today(), height, weight, sex, tape, m }); await save('scans'); closeCamera(); render(); viewer(id);
   }
   function failed(msg, me) { closeCamera(); cam = null; openSheet('Noch einmal versuchen', `<p>${msg}</p><button class="btn main full" data-act="scanStart">Neuer Versuch</button>`); void me; }
@@ -129,12 +167,14 @@ export function setupScan({ S, save, render, openSheet, sheet, toast, today, dat
   // ---------- Ansehen und vergleichen ----------
   let left, right, angle = 0, sets = {};
   const free = () => { urls.forEach((u) => URL.revokeObjectURL(u)); urls = []; sets = {}; };
-  async function pics(id) { if (!sets[id]) { const b = await store.get('scan:' + id); sets[id] = (b || []).map((x) => { const u = URL.createObjectURL(x); urls.push(u); return u; }); } return sets[id]; }
+  async function pics(id) { if (!sets[id]) { const raw = await store.get('scan:' + id), b = K.sealed(raw) ? await K.unseal(raw, key) : raw; sets[id] = (b || []).map((x) => { const u = URL.createObjectURL(x); urls.push(u); return u; }); } return sets[id]; }
   async function viewer(id) {
     const n = S.scans.length; if (!n) return sheet.close();
     right = id || right || S.scans.at(-1).id; if (!S.scans.some((s) => s.id === right)) right = S.scans.at(-1).id;
     if (!S.scans.some((s) => s.id === left) || left === right) left = S.scans.find((s) => s.id !== right)?.id;
-    const A = S.scans.find((s) => s.id === left), B = S.scans.find((s) => s.id === right), ids = [A, B].filter(Boolean), all = await Promise.all(ids.map((s) => pics(s.id)));
+    const A = S.scans.find((s) => s.id === left), B = S.scans.find((s) => s.id === right), ids = [A, B].filter(Boolean), all = await Promise.all(ids.map((s) => pics(s.id))).catch(() => null);
+    if (locked()) return free();
+    if (!all) return toast('Die Bilder konnten nicht geöffnet werden.');
     const opt = (sel, other) => S.scans.map((s) => `<option value="${s.id}" ${s.id === sel ? 'selected' : ''} ${s.id === other ? 'disabled' : ''}>${dateText(s.date, { day: 'numeric', month: 'short', year: '2-digit' })}</option>`).join('');
     openSheet(A ? 'Vergleich' : 'Dein Scan', `${A ? `<div class="two"><select id="scanL" aria-label="Früherer Scan">${opt(left, right)}</select><select id="scanR" aria-label="Späterer Scan">${opt(right, left)}</select></div>` : ''}
       <div class="${A ? 'two' : ''}">${ids.map((s, i) => (all[i].length ? `<img class="shot" data-i="${i}" alt="Scan vom ${dateText(s.date)}" src="${all[i][angle]}">` : '<p class="sub shot" style="padding:20px">Die Bilder dieses Scans sind auf diesem Gerät nicht vorhanden.</p>')).join('')}</div>
@@ -146,10 +186,10 @@ export function setupScan({ S, save, render, openSheet, sheet, toast, today, dat
     for (const [sel, set] of [['#scanL', (v) => { left = v; }], ['#scanR', (v) => { right = v; }]]) if ($(sel)) $(sel).onchange = (e) => { set(e.target.value); viewer(right); };
   }
   sheet.addEventListener('close', () => { if (sheet.dataset.scan) { delete sheet.dataset.scan; sheet.innerHTML = ''; free(); } });
-  document.addEventListener('visibilitychange', () => { if (document.hidden && cam) closeCamera(); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) { closeCamera(); lockNow(); } });
 
-  return { section, values, get cam() { return cam; }, actions: {
-    scanStart: start, scanCamera: () => openCamera(), scanFlip: () => openCamera(cam?.facing === 'user' ? 'environment' : 'user'), scanClose: closeCamera, scanGo: () => { if (cam) cam.go = true; }, scanView: () => viewer(),
+  return { section, values, init, locked, gate, get cam() { return cam; }, actions: {
+    scanStart: gate(start), scanCamera: gate(() => ($('#sH') ? openCamera() : start())), lockAsk: () => { next = null; ask(); }, lockOpen: unlock, lockSetup: setup, lockSave: saveLock, lockChange: gate(change), lockRecode: recode, lockOff: gate(remove), lockRemove: removeNow, lockForgot: forgot, lockNow, scanFlip: () => openCamera(cam?.facing === 'user' ? 'environment' : 'user'), scanClose: closeCamera, scanGo: () => { if (cam) cam.go = true; }, scanView: gate(() => viewer()),
     scanDelete: async (e) => { if (!confirm('Diesen Scan mit allen Bildern löschen?')) return; const id = e.dataset.v; S.scans = S.scans.filter((s) => s.id !== id); await store.del('scan:' + id); await save('scans'); render(); if (S.scans.length) viewer(); else sheet.close(); toast('Scan gelöscht'); },
   } };
 }
